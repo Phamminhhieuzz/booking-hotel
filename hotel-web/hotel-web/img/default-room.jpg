@@ -1,0 +1,3 @@
+# This is a placeholder for default-room.jpg
+# In a real implementation, this would be an actual image file
+# For now, the code will fall back to the SVG placeholder

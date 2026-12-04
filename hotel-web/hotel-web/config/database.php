@@ -4,11 +4,11 @@
  * Kết nối đến database hoteldb
  */
 
-// Database configuration
-define('DB_HOST', 'localhost');
-define('DB_NAME', 'hoteldb');
-define('DB_USER', 'root');
-define('DB_PASS', '');
+// Docker truyền thông tin CSDL qua biến môi trường; chạy XAMPP thì dùng mặc định localhost/root
+define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
+define('DB_NAME', getenv('DB_NAME') ?: 'hoteldb');
+define('DB_USER', getenv('DB_USER') ?: 'root');
+define('DB_PASS', getenv('DB_PASS') ?: '');
 define('DB_CHARSET', 'utf8mb4');
 
 class Database {
@@ -110,4 +110,3 @@ function testConnection() {
 
 // Uncomment dòng dưới để test kết nối
 // testConnection();
-?> 

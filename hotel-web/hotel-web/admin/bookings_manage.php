@@ -1,115 +1,86 @@
 <?php
+// Admin: toàn bộ đơn đặt phòng, xác nhận / hoàn thành / huỷ đơn còn hiệu lực.
 require_once '../config/database.php';
-require_once '../includes/auth_check.php';
+require_once '../includes/layout.php';
 requireAdmin();
 
-$db = Database::getInstance();
+$db = getDB();
+$msg = null;
+$actions = ['confirm' => 'Confirmed', 'complete' => 'Completed', 'cancel' => 'Cancelled'];
 
-// Xử lý cập nhật trạng thái booking
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'], $_POST['booking_id'])) {
-    $bookingId = (int)$_POST['booking_id'];
-    $action = $_POST['action'];
-    $status = '';
-    if ($action === 'confirm') $status = 'Confirmed';
-    if ($action === 'complete') $status = 'Completed';
-    if ($action === 'cancel') $status = 'Cancelled';
-    if ($status) {
-        $db->update('Booking', ['BookingStatus' => $status], 'BookingID = ?', [$bookingId]);
-        $updateSuccess = true;
-    }
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($actions[$_POST['action'] ?? ''])) {
+    $id = (int)($_POST['booking_id'] ?? 0);
+    $db->update('Booking', ['BookingStatus' => $actions[$_POST['action']]], 'BookingID = ?', [$id]);
+    $msg = ['success', 'Đã cập nhật đơn #' . $id . '.'];
 }
 
-// Lấy danh sách booking
-$bookings = $db->fetchAll("
-    SELECT b.*, u.FullName, r.RoomNumber, r.Price, rt.TypeName
+$filter = $_GET['status'] ?? '';
+$where = isset(BOOKING_STATUS[$filter]) ? 'WHERE b.BookingStatus = ?' : '';
+$bookings = $db->fetchAll("SELECT b.*, u.FullName, u.PhoneNumber, r.RoomNumber, r.Price, rt.TypeName
     FROM Booking b
     LEFT JOIN User u ON b.UserID = u.UserID
     LEFT JOIN Room r ON b.RoomID = r.RoomID
     LEFT JOIN RoomType rt ON r.RoomTypeID = rt.RoomTypeID
-    ORDER BY b.BookingDate DESC
-");
+    $where ORDER BY b.Checkin DESC, b.BookingID DESC", $where ? [$filter] : []);
+
+layout_head('Đặt phòng', 'admin');
 ?>
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Quản lý đặt phòng - Admin</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-</head>
-<body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
-        <div class="container">
-            <a class="navbar-brand" href="../index.php"><i class="fas fa-hotel"></i> Hotel Management</a>
-            <div class="navbar-nav ms-auto">
-                <a href="rooms_manage.php" class="btn btn-outline-light me-2"><i class="fas fa-tools"></i> Quản trị phòng</a>
-                <a href="bookings_manage.php" class="btn btn-warning me-2"><i class="fas fa-calendar-alt"></i> Quản lý booking</a>
-                <a href="../auth/logout.php" class="btn btn-outline-danger"><i class="fas fa-sign-out-alt"></i> Đăng xuất</a>
-            </div>
+<div class="container">
+    <header class="admin-head">
+        <div>
+            <h1>Đặt phòng</h1>
+            <p><?= count($bookings) ?> đơn<?= $where ? ' · lọc: ' . e(BOOKING_STATUS[$filter][0]) : '' ?></p>
         </div>
-    </nav>
-    <div class="container my-5">
-        <h2 class="mb-4 text-center text-primary"><i class="fas fa-calendar-alt"></i> Quản lý đặt phòng</h2>
-        <?php if (!empty($updateSuccess)): ?>
-            <div class="alert alert-success">Cập nhật trạng thái thành công!</div>
-        <?php endif; ?>
-        <div class="table-responsive">
-            <table class="table table-bordered table-hover">
-                <thead class="table-dark">
-                    <tr>
-                        <th>Mã</th>
-                        <th>Khách hàng</th>
-                        <th>Phòng</th>
-                        <th>Loại</th>
-                        <th>Ngày đặt</th>
-                        <th>Check-in</th>
-                        <th>Check-out</th>
-                        <th>Giá/đêm</th>
-                        <th>Trạng thái</th>
-                        <th>Thao tác</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($bookings as $booking): ?>
-                    <tr>
-                        <td>#<?php echo $booking['BookingID']; ?></td>
-                        <td><?php echo htmlspecialchars($booking['FullName']); ?></td>
-                        <td><?php echo htmlspecialchars($booking['RoomNumber']); ?></td>
-                        <td><?php echo htmlspecialchars($booking['TypeName']); ?></td>
-                        <td><?php echo date('d/m/Y', strtotime($booking['BookingDate'])); ?></td>
-                        <td><?php echo date('d/m/Y', strtotime($booking['Checkin'])); ?></td>
-                        <td><?php echo date('d/m/Y', strtotime($booking['Checkout'])); ?></td>
-                        <td><?php echo number_format($booking['Price']); ?> VND</td>
-                        <td>
-                            <?php
-                            $statusClass = 'bg-secondary';
-                            switch ($booking['BookingStatus']) {
-                                case 'Confirmed': $statusClass = 'bg-success'; break;
-                                case 'Pending': $statusClass = 'bg-warning'; break;
-                                case 'Cancelled': $statusClass = 'bg-danger'; break;
-                                case 'Completed': $statusClass = 'bg-info'; break;
-                                case 'Đã đặt': $statusClass = 'bg-primary'; break;
-                            }
-                            ?>
-                            <span class="badge <?php echo $statusClass; ?>"> <?php echo $booking['BookingStatus']; ?> </span>
-                        </td>
-                        <td>
-                            <form method="post" class="d-inline">
-                                <input type="hidden" name="booking_id" value="<?php echo $booking['BookingID']; ?>">
-                                <?php if ($booking['BookingStatus'] !== 'Cancelled' && $booking['BookingStatus'] !== 'Completed'): ?>
-                                    <button name="action" value="confirm" class="btn btn-sm btn-success mb-1" onclick="return confirm('Xác nhận booking này?')"><i class="fas fa-check"></i> Xác nhận</button>
-                                    <button name="action" value="complete" class="btn btn-sm btn-info mb-1" onclick="return confirm('Đánh dấu hoàn thành?')"><i class="fas fa-flag-checkered"></i> Hoàn thành</button>
-                                    <button name="action" value="cancel" class="btn btn-sm btn-danger mb-1" onclick="return confirm('Hủy booking này?')"><i class="fas fa-times"></i> Hủy</button>
-                                <?php endif; ?>
-                            </form>
-                        </td>
-                    </tr>
+        <form method="get" class="d-flex gap-2 align-items-end">
+            <div>
+                <label for="status" class="form-label">Lọc trạng thái</label>
+                <select id="status" name="status" class="form-select" onchange="this.form.submit()">
+                    <option value="">Tất cả</option>
+                    <?php foreach (BOOKING_STATUS as $value => [$label]): if ($value === 'Chờ xác nhận') continue; ?>
+                        <option value="<?= e($value) ?>"<?= $filter === $value ? ' selected' : '' ?>><?= e($label) ?></option>
                     <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
+                </select>
+            </div>
+            <noscript><button class="btn btn-outline-primary">Lọc</button></noscript>
+        </form>
+    </header>
+    <?php if ($msg): ?><?= alert_box($msg[0], $msg[1]) ?><?php endif; ?>
+
+    <div class="surface table-wrap">
+        <table class="table table-modern">
+            <thead>
+                <tr><th>Mã</th><th>Khách</th><th>Phòng</th><th>Lưu trú</th><th class="text-end">Tổng tiền</th><th>Trạng thái</th><th class="text-end">Thao tác</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($bookings as $b):
+                    $n = nights($b['Checkin'], $b['Checkout']);
+                    $active = in_array($b['BookingStatus'], ACTIVE_BOOKING, true); ?>
+                    <tr>
+                        <td class="tabular">#<?= (int)$b['BookingID'] ?></td>
+                        <td><strong><?= e($b['FullName']) ?></strong><br><small class="text-muted"><?= e($b['PhoneNumber']) ?></small></td>
+                        <td><?= e($b['RoomNumber']) ?><br><small class="text-muted"><?= e($b['TypeName']) ?></small></td>
+                        <td class="tabular"><?= vn_date($b['Checkin']) ?> → <?= vn_date($b['Checkout']) ?><br><small class="text-muted"><?= $n ?> đêm · <?= (int)$b['NumberOfGuests'] ?> khách</small></td>
+                        <td class="text-end tabular"><?= vnd($b['TotalAmount'] ?? $b['Price'] * $n) ?></td>
+                        <td><?= status_badge(BOOKING_STATUS, $b['BookingStatus']) ?></td>
+                        <td>
+                            <?php if ($active): ?>
+                                <form method="post" class="row-actions">
+                                    <input type="hidden" name="booking_id" value="<?= (int)$b['BookingID'] ?>">
+                                    <?php if ($b['BookingStatus'] !== 'Confirmed'): ?>
+                                        <button name="action" value="confirm" class="btn btn-outline-primary btn-icon" aria-label="Xác nhận đơn #<?= (int)$b['BookingID'] ?>" title="Xác nhận"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+                                    <?php endif; ?>
+                                    <button name="action" value="complete" class="btn btn-outline-primary btn-icon" aria-label="Đánh dấu hoàn thành đơn #<?= (int)$b['BookingID'] ?>" title="Hoàn thành" onclick="return confirm('Đánh dấu đơn đã hoàn thành?')"><i class="fa-solid fa-flag-checkered" aria-hidden="true"></i></button>
+                                    <button name="action" value="cancel" class="btn btn-danger-soft btn-icon" aria-label="Huỷ đơn #<?= (int)$b['BookingID'] ?>" title="Huỷ" onclick="return confirm('Huỷ đơn này?')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                                </form>
+                            <?php else: ?>
+                                <span class="d-block text-end text-muted small">Đã đóng</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$bookings): ?><tr><td colspan="7" class="empty-state">Chưa có đơn nào.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
     </div>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+</div>
+<?php layout_foot('admin'); ?>

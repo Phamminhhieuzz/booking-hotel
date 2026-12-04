@@ -3,7 +3,7 @@
  * Setup Database - Khởi tạo database với dữ liệu mặc định
  */
 
-require_once 'config/database.php';
+require_once __DIR__ . '/../hotel-web/hotel-web/config/database.php';
 
 try {
     $db = getDB();

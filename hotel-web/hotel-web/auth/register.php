@@ -1,285 +1,99 @@
 <?php
+// Đăng ký tài khoản khách (RoleID 2); mật khẩu được hash trước khi lưu.
 require_once '../config/database.php';
+require_once '../includes/layout.php';
 
-session_start();
-
-// Nếu đã đăng nhập thì chuyển về trang chủ
-if (isset($_SESSION['user_id'])) {
+if (isLoggedIn()) {
     header('Location: ../index.php');
     exit();
 }
 
+$fields = ['fullName', 'nameAccount', 'email', 'phoneNumber', 'address'];
+$v = [];
+foreach ($fields as $f) {
+    $v[$f] = trim($_POST[$f] ?? '');
+}
 $errors = [];
-$success = '';
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $fullName = trim($_POST['fullName'] ?? '');
-    $nameAccount = trim($_POST['nameAccount'] ?? '');
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password = $_POST['password'] ?? '';
     $confirmPassword = $_POST['confirmPassword'] ?? '';
-    $phoneNumber = trim($_POST['phoneNumber'] ?? '');
-    $address = trim($_POST['address'] ?? '');
-    $email = trim($_POST['email'] ?? '');
 
-    // Validation
-    if (empty($fullName)) {
-        $errors[] = "Họ tên không được để trống";
+    if ($v['fullName'] === '') $errors['fullName'] = 'Nhập họ và tên.';
+    if (mb_strlen($v['nameAccount']) < 3) $errors['nameAccount'] = 'Tên tài khoản cần ít nhất 3 ký tự.';
+    if (!filter_var($v['email'], FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Email chưa đúng định dạng.';
+    if (!preg_match('/^\+?[0-9 .-]{9,15}$/', $v['phoneNumber'])) $errors['phoneNumber'] = 'Số điện thoại chưa đúng (9–15 chữ số).';
+    if (strlen($password) < 6) $errors['password'] = 'Mật khẩu cần ít nhất 6 ký tự.';
+    elseif ($password !== $confirmPassword) $errors['confirmPassword'] = 'Mật khẩu xác nhận không khớp.';
+    // Giới hạn theo độ dài cột trong CSDL, tránh lỗi SQL khi nhập quá dài
+    foreach (['fullName' => 100, 'nameAccount' => 50, 'email' => 100, 'phoneNumber' => 20, 'address' => 255] as $f => $max) {
+        if (!isset($errors[$f]) && mb_strlen($v[$f]) > $max) $errors[$f] = "Tối đa $max ký tự.";
     }
 
-    if (empty($nameAccount)) {
-        $errors[] = "Tên tài khoản không được để trống";
-    } elseif (strlen($nameAccount) < 3) {
-        $errors[] = "Tên tài khoản phải có ít nhất 3 ký tự";
-    }
-
-    if (empty($password)) {
-        $errors[] = "Mật khẩu không được để trống";
-    } elseif (strlen($password) < 6) {
-        $errors[] = "Mật khẩu phải có ít nhất 6 ký tự";
-    }
-
-    if ($password !== $confirmPassword) {
-        $errors[] = "Mật khẩu xác nhận không khớp";
-    }
-
-    if (empty($phoneNumber)) {
-        $errors[] = "Số điện thoại không được để trống";
-    }
-
-    if (empty($email)) {
-        $errors[] = "Email không được để trống";
-    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $errors[] = "Email không hợp lệ";
-    }
-
-    // Kiểm tra tài khoản đã tồn tại chưa
-    if (empty($errors)) {
+    if (!$errors) {
         $db = getDB();
-        
-        // Kiểm tra NameAccount
-        $existingUser = $db->fetchOne("SELECT UserID FROM User WHERE NameAccount = ?", [$nameAccount]);
-        if ($existingUser) {
-            $errors[] = "Tên tài khoản đã tồn tại";
-        }
-
-        // Kiểm tra Email
-        $existingEmail = $db->fetchOne("SELECT UserID FROM User WHERE Email = ?", [$email]);
-        if ($existingEmail) {
-            $errors[] = "Email đã được sử dụng";
-        }
-
-        // Kiểm tra PhoneNumber
-        $existingPhone = $db->fetchOne("SELECT UserID FROM User WHERE PhoneNumber = ?", [$phoneNumber]);
-        if ($existingPhone) {
-            $errors[] = "Số điện thoại đã được sử dụng";
-        }
+        if ($db->fetchOne("SELECT 1 FROM User WHERE NameAccount = ?", [$v['nameAccount']])) $errors['nameAccount'] = 'Tên tài khoản đã có người dùng.';
+        if ($db->fetchOne("SELECT 1 FROM User WHERE Email = ?", [$v['email']])) $errors['email'] = 'Email này đã được đăng ký.';
+        if ($db->fetchOne("SELECT 1 FROM User WHERE PhoneNumber = ?", [$v['phoneNumber']])) $errors['phoneNumber'] = 'Số điện thoại này đã được đăng ký.';
     }
 
-    // Nếu không có lỗi thì đăng ký
-    if (empty($errors)) {
-        try {
-            $db = getDB();
-            
-            // Hash password
-            $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
-            
-            // Lấy RoleID mặc định (giả sử RoleID = 2 là user thường)
-            $userData = [
-                'FullName' => $fullName,
-                'NameAccount' => $nameAccount,
-                'Password' => $hashedPassword,
-                'PhoneNumber' => $phoneNumber,
-                'Address' => $address,
-                'Email' => $email,
-                'RoleID' => 2 // User thường
-            ];
-
-            $userId = $db->insert('User', $userData);
-            
-            if ($userId) {
-                $success = "Đăng ký thành công! Vui lòng đăng nhập.";
-                // Chuyển hướng sau 2 giây
-                header("refresh:2;url=login.php");
-            }
-        } catch (Exception $e) {
-            $errors[] = "Lỗi đăng ký: " . $e->getMessage();
-        }
+    if (!$errors) {
+        $db->insert('User', [
+            'FullName' => $v['fullName'],
+            'NameAccount' => $v['nameAccount'],
+            'Password' => password_hash($password, PASSWORD_DEFAULT),
+            'PhoneNumber' => $v['phoneNumber'],
+            'Address' => $v['address'],
+            'Email' => $v['email'],
+            'RoleID' => 2,
+        ]);
+        header('Location: login.php?registered=1');
+        exit();
     }
 }
+
+function reg_input($id, $label, $type, array $v, array $errors, $attrs = '') {
+    return '<label for="' . $id . '" class="form-label">' . $label . '</label>'
+        . '<input type="' . $type . '" class="form-control' . invalid($errors, $id) . '" id="' . $id . '" name="' . $id . '" value="' . e($v[$id] ?? '') . '" ' . $attrs
+        . (isset($errors[$id]) ? ' aria-describedby="' . $id . '-error"' : '') . '>'
+        . field_error($errors, $id);
+}
+
+layout_head('Đăng ký');
 ?>
+<div class="auth-wrap">
+    <div class="auth-card wide surface surface-pad">
+        <span class="eyebrow">Tạo tài khoản</span>
+        <h1>Đăng ký</h1>
+        <p class="text-muted mb-4">Chỉ mất một phút để bắt đầu đặt phòng.</p>
 
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Đăng ký - Hotel Management</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <style>
-        body {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .register-container {
-            background: white;
-            border-radius: 15px;
-            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
-            overflow: hidden;
-            width: 100%;
-            max-width: 500px;
-        }
-        .register-header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 30px;
-            text-align: center;
-        }
-        .register-body {
-            padding: 40px;
-        }
-        .form-control {
-            border-radius: 10px;
-            border: 2px solid #e9ecef;
-            padding: 12px 15px;
-            transition: all 0.3s ease;
-        }
-        .form-control:focus {
-            border-color: #667eea;
-            box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25);
-        }
-        .btn-register {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border: none;
-            border-radius: 10px;
-            padding: 12px;
-            font-weight: 600;
-            transition: all 0.3s ease;
-        }
-        .btn-register:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
-        }
-        .alert {
-            border-radius: 10px;
-            border: none;
-        }
-        .input-group-text {
-            background: #f8f9fa;
-            border: 2px solid #e9ecef;
-            border-right: none;
-        }
-        .form-control {
-            border-left: none;
-        }
-    </style>
-</head>
-<body>
-    <div class="register-container">
-        <div class="register-header">
-            <h2><i class="fas fa-user-plus"></i> Đăng Ký</h2>
-            <p class="mb-0">Tạo tài khoản mới để sử dụng dịch vụ</p>
-        </div>
-        
-        <div class="register-body">
-            <?php if (!empty($errors)): ?>
-                <div class="alert alert-danger">
-                    <ul class="mb-0">
-                        <?php foreach ($errors as $error): ?>
-                            <li><?php echo htmlspecialchars($error); ?></li>
-                        <?php endforeach; ?>
-                    </ul>
-                </div>
-            <?php endif; ?>
-
-            <?php if ($success): ?>
-                <div class="alert alert-success">
-                    <?php echo htmlspecialchars($success); ?>
-                </div>
-            <?php endif; ?>
-
-            <form method="POST" action="">
-                <div class="mb-3">
-                    <label for="fullName" class="form-label">Họ và tên</label>
-                    <input type="text" class="form-control" id="fullName" name="fullName" 
-                           value="<?php echo htmlspecialchars($_POST['fullName'] ?? ''); ?>" required>
-                </div>
-
-                <div class="mb-3">
-                    <label for="nameAccount" class="form-label">Tên tài khoản</label>
-                    <input type="text" class="form-control" id="nameAccount" name="nameAccount" 
-                           value="<?php echo htmlspecialchars($_POST['nameAccount'] ?? ''); ?>" required>
-                </div>
-
-                <div class="mb-3">
-                    <label for="email" class="form-label">Email</label>
-                    <input type="email" class="form-control" id="email" name="email" 
-                           value="<?php echo htmlspecialchars($_POST['email'] ?? ''); ?>" required>
-                </div>
-
-                <div class="mb-3">
-                    <label for="phoneNumber" class="form-label">Số điện thoại</label>
-                    <input type="tel" class="form-control" id="phoneNumber" name="phoneNumber" 
-                           value="<?php echo htmlspecialchars($_POST['phoneNumber'] ?? ''); ?>" required>
-                </div>
-
-                <div class="mb-3">
-                    <label for="address" class="form-label">Địa chỉ</label>
-                    <textarea class="form-control" id="address" name="address" rows="2"><?php echo htmlspecialchars($_POST['address'] ?? ''); ?></textarea>
-                </div>
-
-                <div class="mb-3">
+        <form method="post" novalidate>
+            <div class="row g-3">
+                <div class="col-sm-6"><?= reg_input('fullName', 'Họ và tên', 'text', $v, $errors, 'autocomplete="name" maxlength="100" required') ?></div>
+                <div class="col-sm-6"><?= reg_input('nameAccount', 'Tên tài khoản', 'text', $v, $errors, 'autocomplete="username" maxlength="50" required') ?></div>
+                <div class="col-sm-6"><?= reg_input('email', 'Email', 'email', $v, $errors, 'autocomplete="email" maxlength="100" required') ?></div>
+                <div class="col-sm-6"><?= reg_input('phoneNumber', 'Số điện thoại', 'tel', $v, $errors, 'autocomplete="tel" maxlength="20" required') ?></div>
+                <div class="col-12"><?= reg_input('address', 'Địa chỉ (không bắt buộc)', 'text', $v, $errors, 'autocomplete="street-address" maxlength="255"') ?></div>
+                <div class="col-sm-6">
                     <label for="password" class="form-label">Mật khẩu</label>
-                    <div class="input-group">
-                        <input type="password" class="form-control" id="password" name="password" required>
-                        <span class="input-group-text" onclick="togglePassword('password')">
-                            <i class="fas fa-eye" id="password-icon"></i>
-                        </span>
+                    <div class="input-group has-validation">
+                        <input type="password" class="form-control<?= invalid($errors, 'password') ?>" id="password" name="password" autocomplete="new-password" minlength="6" required aria-describedby="password-help">
+                        <button type="button" class="btn btn-toggle" data-toggle-password="password" aria-label="Hiện mật khẩu" aria-pressed="false"><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
                     </div>
+                    <?= field_error($errors, 'password') ?: '<div class="form-text" id="password-help">Ít nhất 6 ký tự.</div>' ?>
                 </div>
-
-                <div class="mb-4">
-                    <label for="confirmPassword" class="form-label">Xác nhận mật khẩu</label>
-                    <div class="input-group">
-                        <input type="password" class="form-control" id="confirmPassword" name="confirmPassword" required>
-                        <span class="input-group-text" onclick="togglePassword('confirmPassword')">
-                            <i class="fas fa-eye" id="confirmPassword-icon"></i>
-                        </span>
+                <div class="col-sm-6">
+                    <label for="confirmPassword" class="form-label">Nhập lại mật khẩu</label>
+                    <div class="input-group has-validation">
+                        <input type="password" class="form-control<?= invalid($errors, 'confirmPassword') ?>" id="confirmPassword" name="confirmPassword" autocomplete="new-password" required>
+                        <button type="button" class="btn btn-toggle" data-toggle-password="confirmPassword" aria-label="Hiện mật khẩu" aria-pressed="false"><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
                     </div>
+                    <?= field_error($errors, 'confirmPassword') ?>
                 </div>
-
-                <button type="submit" class="btn btn-primary btn-register w-100 mb-3">
-                    <i class="fas fa-user-plus"></i> Đăng Ký
-                </button>
-
-                <div class="text-center">
-                    <p class="mb-0">Đã có tài khoản? 
-                        <a href="login.php" class="text-decoration-none">Đăng nhập ngay</a>
-                    </p>
-                </div>
-            </form>
-        </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-lg w-100 mt-4">Tạo tài khoản</button>
+        </form>
+        <p class="auth-switch">Đã có tài khoản? <a href="login.php">Đăng nhập</a></p>
     </div>
-
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-        function togglePassword(inputId) {
-            const input = document.getElementById(inputId);
-            const icon = document.getElementById(inputId + '-icon');
-            
-            if (input.type === 'password') {
-                input.type = 'text';
-                icon.classList.remove('fa-eye');
-                icon.classList.add('fa-eye-slash');
-            } else {
-                input.type = 'password';
-                icon.classList.remove('fa-eye-slash');
-                icon.classList.add('fa-eye');
-            }
-        }
-    </script>
-</body>
-</html> 
+</div>
+<?php layout_foot(); ?>

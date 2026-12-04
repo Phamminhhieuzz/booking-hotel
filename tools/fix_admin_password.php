@@ -1,5 +1,5 @@
 <?php
-require_once 'config/database.php';
+require_once __DIR__ . '/../hotel-web/hotel-web/config/database.php';
 
 echo "<h2>🔧 Sửa mật khẩu Admin</h2>";
 

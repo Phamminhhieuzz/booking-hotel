@@ -4,7 +4,7 @@
  * Example usage of Database Connection
  */
 
-require_once 'config/database.php';
+require_once __DIR__ . '/../hotel-web/hotel-web/config/database.php';
 
 // Lấy kết nối database
 $db = getDB();

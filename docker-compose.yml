@@ -1,0 +1,46 @@
+# Chạy cả web + CSDL bằng 1 lệnh:  docker compose up -d --build   rồi mở http://localhost:8080
+# Mật khẩu CSDL bên dưới chỉ để chạy thử trên máy; CSDL không mở cổng ra ngoài.
+name: booking-hotel
+
+services:
+  db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    # Code gọi bảng "Room", file SQL tạo "room": trên Linux phải tắt phân biệt hoa thường tên bảng
+    command: --lower-case-table-names=1
+    environment:
+      MARIADB_DATABASE: hoteldb
+      MARIADB_USER: hotel
+      MARIADB_PASSWORD: hotel
+      MARIADB_ROOT_PASSWORD: root
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - dbdata:/var/lib/mysql
+      # Chỉ nạp ở lần chạy đầu (volume dbdata còn trống)
+      - ./hoteldb.sql:/docker-entrypoint-initdb.d/hoteldb.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    environment:
+      DB_HOST: db
+      DB_NAME: hoteldb
+      DB_USER: hotel
+      DB_PASS: hotel
+    volumes:
+      # Ảnh admin tải lên được giữ lại khi build lại image
+      - uploads:/var/www/html/img
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  dbdata:
+  uploads:

@@ -1,177 +1,174 @@
 <?php
+// Đặt phòng: chọn ngày nhận/trả + số khách; chặn trùng lịch và phòng đang bảo trì, lưu tổng tiền theo số đêm.
 require_once 'config/database.php';
-require_once 'includes/auth_check.php';
+require_once 'includes/layout.php';
 requireLogin();
 
 $db = getDB();
-$errors = [];
-$success = '';
-
-if (!isset($_GET['room_id']) || !is_numeric($_GET['room_id'])) {
-    header('Location: rooms.php');
-    exit();
-}
-$roomId = (int)$_GET['room_id'];
+$roomId = (int)($_GET['room_id'] ?? 0);
 $room = $db->fetchOne("SELECT r.*, t.TypeName, i.RoomImageName FROM Room r
     LEFT JOIN RoomType t ON r.RoomTypeID = t.RoomTypeID
     LEFT JOIN RoomImage i ON r.RoomImageID = i.RoomImageID
     WHERE r.RoomID = ?", [$roomId]);
 if (!$room) {
-    echo '<div class="alert alert-danger">Không tìm thấy phòng!</div>';
+    header('Location: rooms.php');
     exit();
 }
 
+$today = date('Y-m-d');
+$checkin = $_POST['checkin'] ?? '';
+$checkout = $_POST['checkout'] ?? '';
+$guests = (int)($_POST['num_guests'] ?? 1);
+$errors = [];
+$bookingId = null;
+
+function is_ymd($d) {
+    $dt = DateTime::createFromFormat('!Y-m-d', (string)$d);
+    return $dt && $dt->format('Y-m-d') === $d;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $checkin = $_POST['checkin'] ?? '';
-    $checkout = $_POST['checkout'] ?? '';
-    $numGuests = isset($_POST['num_guests']) ? (int)$_POST['num_guests'] : 1;
-    $userId = $_SESSION['user_id'];
-    $today = date('Y-m-d');
-
-    if (empty($checkin) || empty($checkout)) {
-        $errors[] = 'Vui lòng chọn ngày nhận và trả phòng!';
+    if ($room['Status'] !== 'Available') {
+        $errors['form'] = 'Phòng đang tạm ngưng nhận đặt.';
+    }
+    if (!is_ymd($checkin)) {
+        $errors['checkin'] = 'Chọn ngày nhận phòng.';
     } elseif ($checkin < $today) {
-        $errors[] = 'Ngày nhận phòng không hợp lệ!';
-    } elseif ($checkout <= $checkin) {
-        $errors[] = 'Ngày trả phòng phải sau ngày nhận phòng!';
-    } elseif ($numGuests < 1) {
-        $errors[] = 'Số người phải lớn hơn 0!';
+        $errors['checkin'] = 'Ngày nhận phòng không được trước hôm nay.';
+    }
+    if (!is_ymd($checkout)) {
+        $errors['checkout'] = 'Chọn ngày trả phòng.';
+    } elseif (!isset($errors['checkin']) && $checkout <= $checkin) {
+        $errors['checkout'] = 'Ngày trả phòng phải sau ngày nhận phòng.';
+    }
+    if ($guests < 1 || $guests > 10) {
+        $errors['num_guests'] = 'Số khách từ 1 đến 10.';
     }
 
-    // Kiểm tra phòng đã có booking trùng ngày chưa
-    $overlap = $db->fetchOne("SELECT * FROM Booking WHERE RoomID = ? AND ((Checkin <= ? AND Checkout > ?) OR (Checkin < ? AND Checkout >= ?)) AND BookingStatus = 'Đã đặt'", [$roomId, $checkin, $checkin, $checkout, $checkout]);
-    if ($overlap) {
-        $errors[] = 'Phòng đã được đặt trong khoảng thời gian này!';
+    if (!$errors) {
+        // Hai khoảng ngày giao nhau khi: nhận cũ < trả mới VÀ trả cũ > nhận mới (bắt cả lịch mới bao trọn lịch cũ)
+        // shortcut: kiểm tra rồi mới ghi, 2 người bấm cùng lúc vẫn có thể trùng; nâng cấp: transaction + SELECT ... FOR UPDATE khi có nhiều khách
+        $marks = implode(',', array_fill(0, count(ACTIVE_BOOKING), '?'));
+        $overlap = $db->fetchOne(
+            "SELECT 1 FROM Booking WHERE RoomID = ? AND BookingStatus IN ($marks) AND Checkin < ? AND Checkout > ? LIMIT 1",
+            array_merge([$roomId], ACTIVE_BOOKING, [$checkout, $checkin])
+        );
+        if ($overlap) {
+            $errors['form'] = 'Phòng đã có khách đặt trong khoảng ngày này. Vui lòng chọn ngày khác.';
+        }
     }
 
-    if (empty($errors)) {
-        $db->insert('Booking', [
-            'UserID' => $userId,
+    if (!$errors) {
+        $bookingId = $db->insert('Booking', [
+            'UserID' => $_SESSION['user_id'],
             'RoomID' => $roomId,
             'BookingDate' => $today,
             'Checkin' => $checkin,
             'Checkout' => $checkout,
             'BookingStatus' => 'Đã đặt',
-            'NumberOfGuests' => $numGuests
+            'NumberOfGuests' => $guests,
+            'TotalAmount' => $room['Price'] * nights($checkin, $checkout),
         ]);
-        $success = 'Đặt phòng thành công!';
     }
 }
+
+layout_head('Đặt phòng ' . $room['RoomNumber']);
 ?>
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Đặt phòng <?php echo htmlspecialchars($room['RoomNumber']); ?> - Hotel Management</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <style>
-        body {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-        }
-        .booking-card {
-            background: white;
-            border-radius: 15px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.08);
-            margin: 40px auto;
-            max-width: 600px;
-            overflow: hidden;
-        }
-        .booking-img {
-            width: 100%;
-            height: 250px;
-            object-fit: cover;
-        }
-        .booking-info {
-            padding: 30px;
-        }
-        .room-title {
-            font-size: 1.3rem;
-            font-weight: 600;
-        }
-        .room-type {
-            color: #764ba2;
-        }
-        .room-price {
-            color: #28a745;
-            font-weight: bold;
-            font-size: 1.1rem;
-        }
-    </style>
-</head>
-<body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
-        <div class="container">
-            <a class="navbar-brand" href="index.php">
-                <i class="fas fa-hotel"></i> Hotel Management
-            </a>
-            <div class="navbar-nav ms-auto">
-                <?php if (isLoggedIn()): ?>
-                    <span class="navbar-text me-3">
-                        <i class="fas fa-user"></i> Xin chào, <?php echo htmlspecialchars($_SESSION['user_name']); ?>
-                    </span>
-                    <a class="nav-link" href="auth/logout.php">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </a>
-                <?php else: ?>
-                    <a class="nav-link" href="auth/login.php">
-                        <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                    </a>
-                    <a class="nav-link" href="auth/register.php">
-                        <i class="fas fa-user-plus"></i> Đăng ký
-                    </a>
-                <?php endif; ?>
+<div class="container">
+    <header class="page-head">
+        <nav aria-label="breadcrumb"><ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="rooms.php">Phòng & giá</a></li>
+            <li class="breadcrumb-item"><a href="room_detail.php?id=<?= (int)$room['RoomID'] ?>">Phòng <?= e($room['RoomNumber']) ?></a></li>
+            <li class="breadcrumb-item active" aria-current="page">Đặt phòng</li>
+        </ol></nav>
+        <h1><?= $bookingId ? 'Đặt phòng thành công' : 'Đặt phòng ' . e($room['RoomNumber']) ?></h1>
+    </header>
+
+    <?php if ($bookingId): $n = nights($checkin, $checkout); ?>
+        <div class="surface surface-pad mx-auto" style="max-width: 640px">
+            <?= alert_box('success', 'Mã đặt phòng #' . $bookingId . ' đã được ghi nhận. Bạn có thể xem hoặc huỷ trong mục "Đặt phòng của tôi".') ?>
+            <div class="summary-room my-3">
+                <?= room_photo($room['RoomImageName'], 'Phòng ' . $room['RoomNumber']) ?>
+                <div><strong>Phòng <?= e($room['RoomNumber']) ?></strong><br><span class="text-muted"><?= e($room['TypeName']) ?></span></div>
+            </div>
+            <div class="summary-row"><span>Nhận phòng</span><span><?= vn_date($checkin) ?></span></div>
+            <div class="summary-row"><span>Trả phòng</span><span><?= vn_date($checkout) ?></span></div>
+            <div class="summary-row"><span>Số khách</span><span><?= $guests ?></span></div>
+            <div class="summary-row total"><span><?= $n ?> đêm × <?= vnd($room['Price']) ?></span><span><?= vnd($room['Price'] * $n) ?></span></div>
+            <div class="d-flex flex-wrap gap-2 mt-4">
+                <a href="booking_history.php" class="btn btn-primary"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i>Xem đặt phòng của tôi</a>
+                <a href="rooms.php" class="btn btn-outline-primary">Đặt thêm phòng khác</a>
             </div>
         </div>
-    </nav>
-    <div class="container">
-        <div class="booking-card mt-5">
-            <img src="img/<?php echo htmlspecialchars($room['RoomImageName']); ?>" class="booking-img" alt="Phòng <?php echo htmlspecialchars($room['RoomNumber']); ?>">
-            <div class="booking-info">
-                <div class="room-title">Phòng số: <?php echo htmlspecialchars($room['RoomNumber']); ?></div>
-                <div class="room-type">Loại: <?php echo htmlspecialchars($room['TypeName']); ?></div>
-                <div class="room-price">Giá: <?php echo number_format($room['Price']); ?> VND/đêm</div>
-                <div>Đánh giá: <?php echo htmlspecialchars($room['Rate']); ?>/5</div>
-                <div>Trạng thái: <?php echo htmlspecialchars($room['Status']); ?></div>
-                <hr>
-                <h5>Đặt phòng</h5>
-                <?php if ($success): ?>
-                    <div class="alert alert-success"><?php echo $success; ?></div>
-                    <a href="rooms.php" class="btn btn-primary mt-2"><i class="fas fa-arrow-left"></i> Quay lại danh sách</a>
-                <?php else: ?>
-                    <?php if ($errors): ?>
-                        <div class="alert alert-danger">
-                            <ul class="mb-0">
-                                <?php foreach ($errors as $e): ?><li><?php echo htmlspecialchars($e); ?></li><?php endforeach; ?>
-                            </ul>
-                        </div>
-                    <?php endif; ?>
-                    <form method="POST">
-                        <div class="mb-3">
+    <?php else: ?>
+        <div class="row g-4 g-lg-5">
+            <div class="col-lg-7">
+                <form method="post" class="surface surface-pad" novalidate>
+                    <h2 class="h4 mb-3">Thông tin lưu trú</h2>
+                    <?php if (isset($errors['form'])): ?><?= alert_box('danger', $errors['form']) ?><?php endif; ?>
+                    <div class="row g-3">
+                        <div class="col-sm-6">
                             <label for="checkin" class="form-label">Ngày nhận phòng</label>
-                            <input type="date" class="form-control" id="checkin" name="checkin" min="<?php echo date('Y-m-d'); ?>" required>
+                            <input type="date" class="form-control<?= invalid($errors, 'checkin') ?>" id="checkin" name="checkin" min="<?= $today ?>" value="<?= e($checkin) ?>" required<?= isset($errors['checkin']) ? ' aria-describedby="checkin-error"' : '' ?>>
+                            <?= field_error($errors, 'checkin') ?>
                         </div>
-                        <div class="mb-3">
+                        <div class="col-sm-6">
                             <label for="checkout" class="form-label">Ngày trả phòng</label>
-                            <input type="date" class="form-control" id="checkout" name="checkout" min="<?php echo date('Y-m-d', strtotime('+1 day')); ?>" required>
+                            <input type="date" class="form-control<?= invalid($errors, 'checkout') ?>" id="checkout" name="checkout" min="<?= date('Y-m-d', strtotime('+1 day')) ?>" value="<?= e($checkout) ?>" required<?= isset($errors['checkout']) ? ' aria-describedby="checkout-error"' : '' ?>>
+                            <?= field_error($errors, 'checkout') ?>
                         </div>
-                        <div class="mb-3">
-                            <label for="num_guests" class="form-label">Số người</label>
-                            <input type="number" class="form-control" id="num_guests" name="num_guests" min="1" max="10" value="1" required>
+                        <div class="col-sm-6">
+                            <label for="num_guests" class="form-label">Số khách</label>
+                            <input type="number" class="form-control<?= invalid($errors, 'num_guests') ?>" id="num_guests" name="num_guests" min="1" max="10" value="<?= max(1, $guests) ?>" required>
+                            <?= field_error($errors, 'num_guests') ?>
                         </div>
-                        <button type="submit" class="btn btn-success">
-                            <i class="fas fa-calendar-check"></i> Xác nhận đặt phòng
-                        </button>
-                        <a href="rooms.php" class="btn btn-secondary ms-2">
-                            <i class="fas fa-arrow-left"></i> Quay lại danh sách
-                        </a>
-                    </form>
-                <?php endif; ?>
+                    </div>
+                    <p class="form-text mt-3 mb-4"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Bạn có thể huỷ đơn trong mục "Đặt phòng của tôi" khi đơn chưa hoàn thành.</p>
+                    <button type="submit" class="btn btn-primary btn-lg"<?= $room['Status'] !== 'Available' ? ' disabled' : '' ?>><i class="fa-solid fa-lock" aria-hidden="true"></i>Xác nhận đặt phòng</button>
+                    <a href="room_detail.php?id=<?= (int)$room['RoomID'] ?>" class="btn btn-ghost btn-lg">Quay lại</a>
+                </form>
             </div>
+            <aside class="col-lg-5">
+                <div class="surface surface-pad booking-panel" id="summary" data-price="<?= (float)$room['Price'] ?>">
+                    <div class="summary-room mb-3">
+                        <?= room_photo($room['RoomImageName'], 'Phòng ' . $room['RoomNumber']) ?>
+                        <div>
+                            <strong>Phòng <?= e($room['RoomNumber']) ?></strong><br>
+                            <span class="text-muted"><?= e($room['TypeName']) ?></span><br>
+                            <?= stars($room['Rate']) ?>
+                        </div>
+                    </div>
+                    <div class="summary-row"><span>Giá mỗi đêm</span><span><?= vnd($room['Price']) ?></span></div>
+                    <div class="summary-row"><span>Số đêm</span><span id="sumNights">Chọn ngày</span></div>
+                    <div class="summary-row total"><span>Tổng tạm tính</span><span id="sumTotal">—</span></div>
+                </div>
+            </aside>
         </div>
-    </div>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+    <?php endif; ?>
+</div>
+<script>
+// Tính lại số đêm và tổng tiền ngay khi khách đổi ngày; máy chủ vẫn tự tính lại khi lưu
+(() => {
+    const box = document.getElementById('summary');
+    if (!box) return;
+    const price = Number(box.dataset.price);
+    const inEl = document.getElementById('checkin');
+    const outEl = document.getElementById('checkout');
+    const fmt = new Intl.NumberFormat('vi-VN');
+    const update = () => {
+        if (inEl.value) {
+            const next = new Date(inEl.value);
+            next.setDate(next.getDate() + 1);
+            outEl.min = next.toISOString().slice(0, 10);
+        }
+        const nights = (new Date(outEl.value) - new Date(inEl.value)) / 86400000;
+        const ok = inEl.value && outEl.value && nights > 0;
+        document.getElementById('sumNights').textContent = ok ? nights + ' đêm' : 'Chọn ngày';
+        document.getElementById('sumTotal').textContent = ok ? fmt.format(price * nights) + ' ₫' : '—';
+    };
+    inEl.addEventListener('change', update);
+    outEl.addEventListener('change', update);
+    update();
+})();
+</script>
+<?php layout_foot(); ?>

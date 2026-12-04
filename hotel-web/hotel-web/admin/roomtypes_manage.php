@@ -1,137 +1,114 @@
 <?php
+// Admin: thêm / sửa / xoá loại phòng (không xoá loại đang có phòng).
 require_once '../config/database.php';
-require_once '../includes/auth_check.php';
+require_once '../includes/layout.php';
 requireAdmin();
 
-$db = Database::getInstance();
+$db = getDB();
+$msg = null;
 
-// Thêm loại phòng
-if (isset($_POST['add_type'])) {
-    $typeName = trim($_POST['type_name']);
-    if ($typeName) {
-        $db->insert('RoomType', ['TypeName' => $typeName]);
-        $addSuccess = true;
-    }
-}
-// Sửa loại phòng
-if (isset($_POST['edit_type_id'])) {
-    $editId = (int)$_POST['edit_type_id'];
-    $typeName = trim($_POST['edit_type_name']);
-    if ($typeName) {
-        $db->update('RoomType', ['TypeName' => $typeName], 'RoomTypeID = ?', [$editId]);
-        $editSuccess = true;
-    }
-}
-// Xóa loại phòng
-if (isset($_POST['delete_type_id'])) {
-    $deleteId = (int)$_POST['delete_type_id'];
-    // Kiểm tra có phòng nào thuộc loại này không
-    $hasRoom = $db->fetchOne("SELECT 1 FROM Room WHERE RoomTypeID = ? LIMIT 1", [$deleteId]);
-    if (!$hasRoom) {
-        $db->delete('RoomType', 'RoomTypeID = ?', [$deleteId]);
-        $deleteSuccess = true;
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $name = trim($_POST['type_name'] ?? '');
+    $desc = trim($_POST['type_desc'] ?? '');
+    $desc = $desc !== '' ? $desc : null;
+    if (isset($_POST['delete_type_id'])) {
+        $id = (int)$_POST['delete_type_id'];
+        if ($db->fetchOne("SELECT 1 FROM Room WHERE RoomTypeID = ? LIMIT 1", [$id])) {
+            $msg = ['danger', 'Không xoá được: vẫn còn phòng thuộc loại này.'];
+        } else {
+            $db->delete('RoomType', 'RoomTypeID = ?', [$id]);
+            $msg = ['success', 'Đã xoá loại phòng.'];
+        }
+    } elseif ($name === '' || mb_strlen($name) > 100) {
+        $msg = ['danger', 'Tên loại phòng không được trống (tối đa 100 ký tự).'];
+    } elseif (isset($_POST['edit_type_id'])) {
+        $db->update('RoomType', ['TypeName' => $name, 'Description' => $desc], 'RoomTypeID = ?', [(int)$_POST['edit_type_id']]);
+        $msg = ['success', 'Đã cập nhật loại phòng "' . $name . '".'];
     } else {
-        $deleteError = 'Không thể xóa loại phòng đang có phòng.';
+        $db->insert('RoomType', ['TypeName' => $name, 'Description' => $desc]);
+        $msg = ['success', 'Đã thêm loại phòng "' . $name . '".'];
     }
 }
 
-$roomTypes = $db->fetchAll("SELECT * FROM RoomType ORDER BY RoomTypeID ASC");
+$roomTypes = $db->fetchAll("SELECT t.*, COUNT(r.RoomID) AS RoomCount FROM RoomType t
+    LEFT JOIN Room r ON r.RoomTypeID = t.RoomTypeID GROUP BY t.RoomTypeID ORDER BY t.RoomTypeID");
+
+layout_head('Loại phòng', 'admin');
 ?>
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Quản lý loại phòng - Admin</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-</head>
-<body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
-        <div class="container">
-            <a class="navbar-brand" href="../index.php"><i class="fas fa-hotel"></i> Hotel Management</a>
-            <div class="navbar-nav ms-auto">
-                <a href="rooms_manage.php" class="btn btn-outline-light me-2"><i class="fas fa-tools"></i> Quản trị phòng</a>
-                <a href="roomtypes_manage.php" class="btn btn-primary me-2"><i class="fas fa-list"></i> Quản lý loại phòng</a>
-                <a href="../auth/logout.php" class="btn btn-outline-danger"><i class="fas fa-sign-out-alt"></i> Đăng xuất</a>
-            </div>
+<div class="container">
+    <header class="admin-head">
+        <div>
+            <h1>Loại phòng</h1>
+            <p>Nhóm phòng theo hạng; khách lọc phòng theo danh sách này.</p>
         </div>
-    </nav>
-    <div class="container my-5">
-        <h2 class="mb-4 text-center text-primary"><i class="fas fa-list"></i> Quản lý loại phòng</h2>
-        <?php if (!empty($addSuccess)): ?>
-            <div class="alert alert-success">Thêm loại phòng thành công!</div>
-        <?php elseif (!empty($editSuccess)): ?>
-            <div class="alert alert-success">Cập nhật loại phòng thành công!</div>
-        <?php elseif (!empty($deleteSuccess)): ?>
-            <div class="alert alert-success">Xóa loại phòng thành công!</div>
-        <?php elseif (!empty($deleteError)): ?>
-            <div class="alert alert-danger"><?php echo $deleteError; ?></div>
-        <?php endif; ?>
-        <div class="row mb-4">
-            <div class="col-md-6">
-                <form method="post" class="d-flex align-items-end">
-                    <div class="flex-grow-1 me-2">
-                        <label class="form-label">Tên loại phòng mới</label>
-                        <input type="text" name="type_name" class="form-control" required>
-                    </div>
-                    <button type="submit" name="add_type" class="btn btn-success"><i class="fas fa-plus"></i> Thêm</button>
-                </form>
-            </div>
+    </header>
+    <?php if ($msg): ?><?= alert_box($msg[0], $msg[1]) ?><?php endif; ?>
+
+    <div class="row g-4">
+        <div class="col-lg-4">
+            <form method="post" class="surface surface-pad">
+                <h2 class="h5 mb-3">Thêm loại phòng</h2>
+                <div class="mb-3">
+                    <label for="type_name" class="form-label">Tên loại phòng</label>
+                    <input type="text" id="type_name" name="type_name" class="form-control" maxlength="100" required>
+                </div>
+                <div class="mb-3">
+                    <label for="type_desc" class="form-label">Mô tả</label>
+                    <textarea id="type_desc" name="type_desc" class="form-control" rows="3"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary w-100"><i class="fa-solid fa-plus" aria-hidden="true"></i>Thêm</button>
+            </form>
         </div>
-        <div class="table-responsive">
-            <table class="table table-bordered table-hover">
-                <thead class="table-dark">
-                    <tr>
-                        <th>ID</th>
-                        <th>Tên loại phòng</th>
-                        <th>Thao tác</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($roomTypes as $type): ?>
-                    <tr>
-                        <td><?php echo $type['RoomTypeID']; ?></td>
-                        <td><?php echo htmlspecialchars($type['TypeName']); ?></td>
-                        <td>
-                            <!-- Sửa -->
-                            <button class="btn btn-sm btn-info mb-1" data-bs-toggle="modal" data-bs-target="#editTypeModal<?php echo $type['RoomTypeID']; ?>"><i class="fas fa-edit"></i> Sửa</button>
-                            <!-- Xóa -->
-                            <form method="post" class="d-inline" onsubmit="return confirm('Bạn chắc chắn muốn xóa loại phòng này?');">
-                                <input type="hidden" name="delete_type_id" value="<?php echo $type['RoomTypeID']; ?>">
-                                <button type="submit" class="btn btn-sm btn-danger mb-1"><i class="fas fa-trash"></i> Xóa</button>
-                            </form>
-                        </td>
-                    </tr>
-                    <!-- Modal Sửa loại phòng -->
-                    <div class="modal fade" id="editTypeModal<?php echo $type['RoomTypeID']; ?>" tabindex="-1" aria-hidden="true">
-                        <div class="modal-dialog">
-                            <div class="modal-content">
-                                <form method="post">
-                                    <div class="modal-header bg-primary text-white">
-                                        <h5 class="modal-title"><i class="fas fa-edit"></i> Sửa loại phòng</h5>
-                                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        <div class="col-lg-8">
+            <div class="surface table-wrap">
+                <table class="table table-modern">
+                    <thead><tr><th>Loại phòng</th><th>Số phòng</th><th class="text-end">Thao tác</th></tr></thead>
+                    <tbody>
+                        <?php foreach ($roomTypes as $t): $id = (int)$t['RoomTypeID']; ?>
+                            <tr>
+                                <td><strong><?= e($t['TypeName']) ?></strong><br><small class="text-muted"><?= e($t['Description'] ?? '') ?></small></td>
+                                <td class="tabular"><?= (int)$t['RoomCount'] ?></td>
+                                <td>
+                                    <div class="row-actions">
+                                        <button type="button" class="btn btn-outline-primary btn-icon" data-bs-toggle="modal" data-bs-target="#edit<?= $id ?>" aria-label="Sửa loại <?= e($t['TypeName']) ?>" title="Sửa"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
+                                        <form method="post" onsubmit="return confirm('Xoá loại phòng này?');">
+                                            <input type="hidden" name="delete_type_id" value="<?= $id ?>">
+                                            <button type="submit" class="btn btn-danger-soft btn-icon" aria-label="Xoá loại <?= e($t['TypeName']) ?>" title="Xoá"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+                                        </form>
                                     </div>
-                                    <div class="modal-body">
-                                        <input type="hidden" name="edit_type_id" value="<?php echo $type['RoomTypeID']; ?>">
-                                        <div class="mb-3">
-                                            <label class="form-label">Tên loại phòng</label>
-                                            <input type="text" name="edit_type_name" class="form-control" value="<?php echo htmlspecialchars($type['TypeName']); ?>" required>
-                                        </div>
-                                    </div>
-                                    <div class="modal-footer">
-                                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Đóng</button>
-                                        <button type="submit" class="btn btn-primary">Lưu</button>
-                                    </div>
-                                </form>
-                            </div>
-                        </div>
-                    </div>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+</div>
+
+<?php foreach ($roomTypes as $t): $id = (int)$t['RoomTypeID']; ?>
+    <div class="modal fade" id="edit<?= $id ?>" tabindex="-1" aria-labelledby="edit<?= $id ?>Title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form method="post" class="modal-content">
+                <div class="modal-header">
+                    <h2 class="modal-title h5" id="edit<?= $id ?>Title">Sửa loại phòng</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" name="edit_type_id" value="<?= $id ?>">
+                    <div class="mb-3">
+                        <label for="name<?= $id ?>" class="form-label">Tên loại phòng</label>
+                        <input type="text" id="name<?= $id ?>" name="type_name" class="form-control" value="<?= e($t['TypeName']) ?>" maxlength="100" required>
+                    </div>
+                    <label for="desc<?= $id ?>" class="form-label">Mô tả</label>
+                    <textarea id="desc<?= $id ?>" name="type_desc" class="form-control" rows="3"><?= e($t['Description'] ?? '') ?></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Đóng</button>
+                    <button type="submit" class="btn btn-primary">Lưu</button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endforeach; ?>
+<?php layout_foot('admin'); ?>
